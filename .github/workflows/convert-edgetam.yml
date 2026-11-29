@@ -22,9 +22,9 @@ jobs:
       EDGETAM_COMMIT: 7711e012a30a2402c4eaab637bdb00a521302c91
       CHECKPOINT_SHA256: ed2d4850b8792c239689b043c47046ec239b6e808a3d9b6ae676c803fd8780df
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -37,20 +37,21 @@ jobs:
       - name: Install PyTorch, coremltools and EdgeTAM
         run: |
           python -m pip install --quiet --upgrade pip setuptools wheel
-          python -m pip install --quiet torch==2.4.1 torchvision==0.19.1 coremltools==8.1 "numpy<2"
+          # timm builds EdgeTAM's image encoder (RepViT); EdgeTAM lists it in its "coreml" extras.
+          python -m pip install --quiet torch==2.4.1 torchvision==0.19.1 coremltools==8.1 timm==1.0.15 "numpy<2"
           SAM2_BUILD_CUDA=0 python -m pip install --quiet --no-build-isolation -e edgetam-src
           python -c "import torch, coremltools; print('torch', torch.__version__, '| coremltools', coremltools.__version__)"
 
       - name: Convert with EdgeTAM's export script
         working-directory: edgetam-src
         run: |
-          python coreml/export_to_coreml.py \
+          bash ../.github/run-and-report.sh python coreml/export_to_coreml.py \
             --sam2_cfg sam2/configs/edgetam.yaml \
             --sam2_checkpoint checkpoints/edgetam.pt \
             --output_dir ../converted
 
       - name: Check against PyTorch
-        run: python edgetam/check.py --edgetam-dir edgetam-src --models-dir converted
+        run: bash .github/run-and-report.sh python edgetam/check.py --edgetam-dir edgetam-src --models-dir converted
 
       - name: Package
         run: |
