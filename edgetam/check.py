@@ -66,17 +66,10 @@ def coreml_mask(models, image_pe, photo, click):
     width, height = photo.size
     features = encoder.predict({"image": photo.resize((1024, 1024), Image.BILINEAR)})
 
-    # Up to 4 points; unused ones have label -1. Coordinates in the 1024×1024 space.
-    coords = np.zeros((1, 4, 2), dtype=np.float32)
-    labels = np.full((1, 4), -1, dtype=np.float32)
-    coords[0, 0] = [click[0] * 1024 / width, click[1] * 1024 / height]
-    labels[0, 0] = 1
-    prompts = prompt.predict({
-        "point_coords": coords,
-        "point_labels": labels,
-        "boxes": np.zeros((1, 4), dtype=np.float32),
-        "mask_input": np.zeros((1, 1, 256, 256), dtype=np.float32),
-    })
+    # One click to include (label 1), in the 1024×1024 space.
+    coords = np.array([[[click[0] * 1024 / width, click[1] * 1024 / height]]], dtype=np.float32)
+    labels = np.array([[1]], dtype=np.float32)
+    prompts = prompt.predict({"point_coords": coords, "point_labels": labels})
     out = decoder.predict({
         "image_embeddings": features["vision_features"],
         "image_pe": image_pe,

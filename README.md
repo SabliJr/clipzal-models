@@ -16,8 +16,11 @@ EdgeTAM to Core ML → Run workflow**. It:
 
 1. Downloads EdgeTAM at a pinned commit and checks the trained weights'
    SHA-256 fingerprint, so a changed file can't slip in.
-2. Converts with EdgeTAM's own `coreml/export_to_coreml.py`, which targets
-   iOS 16 / macOS 13.
+2. Converts with `edgetam/export.py` (EdgeTAM's model code and export
+   wrappers, targeting macOS 13, full float32 precision), which fixes three
+   problems in EdgeTAM's own export: missing colour normalization, a fixed
+   4-click prompt that changed cutouts, and a prompt encoder macOS 13 can't
+   run. Half precision is not used: its mask decoder fails on Intel GPUs.
 3. Checks the result before publishing (`edgetam/check.py`): on EdgeTAM's
    sample photos, the Core ML cutouts must match PyTorch's (overlap of at
    least 95%), and every file must load on macOS 13.
@@ -28,7 +31,9 @@ EdgeTAM to Core ML → Run workflow**. It:
 
 - `edgetam_image_encoder.mlpackage.zip`: turns a 1024×1024 picture into
   features (once per frame).
-- `edgetam_prompt_encoder.mlpackage.zip`: turns clicks into prompts.
+- `edgetam_prompt_encoder.mlpackage.zip`: turns 1 to 9 clicks into prompts
+  (`point_coords` 1×N×2 in the 1024×1024 space, `point_labels` 1×N:
+  1 include, 0 exclude, 2 and 3 a box's corners).
 - `edgetam_mask_decoder.mlpackage.zip`: turns features and prompts into masks.
 - `edgetam_image_pe.f32`: the decoder's fixed position map, 1×256×64×64
   little-endian float32 (otherwise it would need PyTorch to compute).
