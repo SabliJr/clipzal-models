@@ -37,8 +37,10 @@ jobs:
       - name: Install PyTorch, coremltools and EdgeTAM
         run: |
           python -m pip install --quiet --upgrade pip setuptools wheel
+          # torch 2.4.0 is the newest version coremltools 8.1 was tested with.
           # timm builds EdgeTAM's image encoder (RepViT); EdgeTAM lists it in its "coreml" extras.
-          python -m pip install --quiet torch==2.4.1 torchvision==0.19.1 coremltools==8.1 timm==1.0.15 "numpy<2"
+          # huggingface_hub 1.0+ removed functions timm 1.0.15 uses, so it's pinned to 0.36.0.
+          python -m pip install --quiet torch==2.4.0 torchvision==0.19.0 coremltools==8.1 timm==1.0.15 huggingface_hub==0.36.0 "numpy<2"
           SAM2_BUILD_CUDA=0 python -m pip install --quiet --no-build-isolation -e edgetam-src
           python -c "import torch, coremltools; print('torch', torch.__version__, '| coremltools', coremltools.__version__)"
 
