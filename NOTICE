@@ -1,0 +1,12 @@
+clipzal-models
+
+This repository publishes models converted from EdgeTAM:
+  https://github.com/facebookresearch/EdgeTAM
+  Copyright (c) Meta Platforms, Inc. and affiliates.
+  Licensed under the Apache License, Version 2.0.
+
+Changes made: the PyTorch checkpoint (checkpoints/edgetam.pt) was converted
+to Apple Core ML format with EdgeTAM's own coreml/export_to_coreml.py
+(minimum deployment target iOS 16 / macOS 13). The learned weights are not
+changed, apart from the numeric precision used by Core ML. The decoder's
+fixed position map is saved as a separate file (edgetam_image_pe.f32).
