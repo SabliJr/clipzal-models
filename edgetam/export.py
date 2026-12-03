@@ -1,8 +1,12 @@
 """Exports EdgeTAM to Core ML for macOS 13.
 
-Uses EdgeTAM's own model code and its export wrappers for the image encoder
-and the mask decoder (coreml/export_to_coreml.py), with three fixes measured
-against PyTorch on this repo's check photos:
+Five parts: the image encoder, the prompt encoder and the mask decoder make
+a cutout from clicks; the memory encoder and the memory attention follow it
+through a video (memory.py has them, track.py shows how they fit together).
+
+Uses EdgeTAM's own model code and its export wrapper for the image encoder
+(coreml/export_to_coreml.py), with three fixes measured against PyTorch on
+this repo's check photos:
 
 1. The image encoder normalizes colours (ImageNet mean and spread) the way
    EdgeTAM's PyTorch predictor does. EdgeTAM's export leaves this out, which
@@ -31,6 +35,11 @@ import sys
 import coremltools as ct
 import torch
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import memory  # noqa: E402  (this folder's memory.py)
+
+# Every part, in the order exported.
+PARTS = ["image_encoder", "prompt_encoder", "mask_decoder", "memory_encoder", "memory_attention"]
 # The rewritten prompt encoder must match EdgeTAM's this closely.
 MAX_DIFFERENCE = 1e-4
 # Most clicks per prompt. SAM2 adds one padding point, and the decoder
@@ -163,30 +172,80 @@ def export_prompt_encoder(model, precision, output_path):
             precision, "EdgeTAM Prompt Encoder", output_path)
 
 
-def export_mask_decoder(edgetam_export, model, precision, output_path):
+def export_mask_decoder(model, precision, output_path):
+    """All four of the decoder's masks (0: one answer, for a box or several
+    clicks; 1-3: three guesses, for one click) with their scores, whether
+    the object is there, and each mask's object pointer for the memory.
+    (edgetam-1's decoder gave only the three guesses.)"""
     print(f"Exporting Mask Decoder ({precision})...")
-    decoder = edgetam_export.EdgeTAMMaskDecoder(model).eval()
+    decoder = memory.FullMaskDecoder(model).eval()
     example = (
         torch.randn(1, 256, 64, 64),  # image_embeddings
-        torch.randn(1, 256, 64, 64),  # image_pe
         torch.randn(1, 2, 256),  # sparse_prompt_embeddings
         torch.randn(1, 256, 64, 64),  # dense_prompt_embeddings
         torch.randn(1, 32, 256, 256),  # high_res_feat_0
         torch.randn(1, 64, 128, 128),  # high_res_feat_1
-        torch.tensor([True]),  # multimask_output (fixed to "3 cutouts" by tracing)
     )
     with torch.no_grad():
         traced = torch.jit.trace(decoder, example, check_trace=False)
     inputs = [
         ct.TensorType(name="image_embeddings", shape=(1, 256, 64, 64)),
-        ct.TensorType(name="image_pe", shape=(1, 256, 64, 64)),
         ct.TensorType(name="sparse_prompt_embeddings", shape=(1, ct.RangeDim(1, MAX_CLICKS + 1), 256)),
         ct.TensorType(name="dense_prompt_embeddings", shape=(1, 256, 64, 64)),
         ct.TensorType(name="high_res_feat_0", shape=(1, 32, 256, 256)),
         ct.TensorType(name="high_res_feat_1", shape=(1, 64, 128, 128)),
-        ct.TensorType(name="multimask_output", shape=(1,)),
     ]
-    convert(traced, inputs, ["masks", "iou_pred"], precision, "EdgeTAM Mask Decoder", output_path)
+    convert(traced, inputs, ["masks", "iou_pred", "object_score", "object_pointers"],
+            precision, "EdgeTAM Mask Decoder", output_path)
+
+
+def export_memory_encoder(model, precision, output_path):
+    print(f"Exporting Memory Encoder ({precision})...")
+    encoder = memory.MemoryEncoder(model).eval()
+    example = (
+        torch.randn(1, 256, 64, 64),  # vision_features (the image encoder's)
+        torch.randn(1, 1, 256, 256),  # mask (the decoder's scores)
+        torch.tensor([[1.0]]),  # object_score
+        torch.tensor([[0.0]]),  # from_clicks
+    )
+    with torch.no_grad():
+        traced = torch.jit.trace(encoder, example, check_trace=False)
+    inputs = [
+        ct.TensorType(name="vision_features", shape=(1, 256, 64, 64)),
+        ct.TensorType(name="mask", shape=(1, 1, 256, 256)),
+        ct.TensorType(name="object_score", shape=(1, 1)),
+        ct.TensorType(name="from_clicks", shape=(1, 1)),
+    ]
+    convert(traced, inputs, ["memory"], precision, "EdgeTAM Memory Encoder", output_path)
+
+
+def export_memory_attention(model, precision, output_path):
+    print(f"Exporting Memory Attention ({precision})...")
+    memory_pos, vision_pos = memory.constants(model)
+    attention = memory.FixedMemoryAttention(model, memory_pos, vision_pos).eval()
+    for used in [(1, 1), (4, 4), (7, 16)]:
+        difference = memory.check_memory_attention(model, attention, *used)
+        print(f"  {used[0]} memories, {used[1]} pointers: largest difference from EdgeTAM's {difference:.2e}")
+        if difference > MAX_DIFFERENCE:
+            raise SystemExit("The rewrite doesn't match EdgeTAM's memory attention.")
+    slots, pointers, tokens = memory.MEMORY_SLOTS, memory.POINTER_SLOTS, memory_pos.shape[1]
+    example = (
+        torch.randn(1, 256, 64, 64),  # vision_features (the image encoder's)
+        torch.randn(1, slots, tokens, 64),  # memory
+        torch.ones(1, slots),  # memory_valid
+        torch.randn(1, pointers, 256),  # object_pointers
+        torch.ones(1, pointers),  # pointer_valid
+    )
+    with torch.no_grad():
+        traced = torch.jit.trace(attention, example, check_trace=False)
+    inputs = [
+        ct.TensorType(name="vision_features", shape=(1, 256, 64, 64)),
+        ct.TensorType(name="memory", shape=(1, slots, tokens, 64)),
+        ct.TensorType(name="memory_valid", shape=(1, slots)),
+        ct.TensorType(name="object_pointers", shape=(1, pointers, 256)),
+        ct.TensorType(name="pointer_valid", shape=(1, pointers)),
+    ]
+    convert(traced, inputs, ["image_embeddings"], precision, "EdgeTAM Memory Attention", output_path)
 
 
 def main():
@@ -195,8 +254,7 @@ def main():
     parser.add_argument("--sam2_checkpoint", required=True)
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--precision", choices=sorted(PRECISION), default="float32")
-    parser.add_argument("--parts", default="image_encoder,prompt_encoder,mask_decoder",
-                        help="which parts to export (comma-separated)")
+    parser.add_argument("--parts", default=",".join(PARTS), help="which parts to export (comma-separated)")
     args = parser.parse_args()
     os.makedirs(args.output_dir, exist_ok=True)
 
@@ -224,7 +282,11 @@ def main():
     if "prompt_encoder" in parts:
         export_prompt_encoder(model, args.precision, out("prompt_encoder"))
     if "mask_decoder" in parts:
-        export_mask_decoder(edgetam_export, model, args.precision, out("mask_decoder"))
+        export_mask_decoder(model, args.precision, out("mask_decoder"))
+    if "memory_encoder" in parts:
+        export_memory_encoder(model, args.precision, out("memory_encoder"))
+    if "memory_attention" in parts:
+        export_memory_attention(model, args.precision, out("memory_attention"))
     print("Export completed.")
 
 

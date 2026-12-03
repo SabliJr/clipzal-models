@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Release name to publish (e.g. edgetam-1)
+        description: Release name to publish (e.g. edgetam-2)
         required: true
-        default: edgetam-1
+        default: edgetam-2
 
 permissions:
   contents: write # to publish the release
